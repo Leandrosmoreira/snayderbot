@@ -17,6 +17,7 @@ setup_performance()
 
 import asyncio
 import logging
+import math
 import time
 from datetime import datetime
 from typing import Optional, Dict, List
@@ -84,7 +85,9 @@ class MarketMakerBot:
         self.base_spread = float(getattr(settings, 'mm_base_spread', 0.02))
         self.max_position = float(getattr(settings, 'mm_max_position', 100))
         self.requote_threshold = float(getattr(settings, 'mm_requote_threshold', 0.005))
+        # Tamanho base da ordem (será ajustado para garantir valor mínimo de $0.50)
         self.order_size = float(settings.order_size)
+        # O valor mínimo será garantido no cálculo das quotes (price * size >= $0.50)
         self.requote_interval = float(getattr(settings, 'mm_requote_interval', 5.0))
 
         # Market management
@@ -211,6 +214,28 @@ class MarketMakerBot:
         # Limitar preços
         bid_price = max(0.01, min(0.99, round(bid_price, 4)))
         ask_price = max(0.01, min(0.99, round(ask_price, 4)))
+        
+        # GARANTIR VALOR MÍNIMO DA ORDEM: $0.50 (requisito do Polymarket)
+        # Fórmula: price * size >= $0.50
+        MIN_ORDER_VALUE = 0.50
+        
+        # Ajustar tamanho para garantir valor mínimo (usar o menor preço entre bid e ask)
+        min_price = min(bid_price, ask_price)
+        if min_price * adjusted_size < MIN_ORDER_VALUE:
+            # Calcular tamanho necessário e arredondar para cima
+            required_size = MIN_ORDER_VALUE / min_price
+            adjusted_size = max(adjusted_size, required_size)
+        
+        # Garantir também que não seja menor que 1 share
+        adjusted_size = max(adjusted_size, 1.0)
+        # Arredondar para cima para garantir que sempre atinja o mínimo
+        adjusted_size = math.ceil(adjusted_size * 100) / 100  # Arredondar para cima em centavos
+        
+        # Verificação final: garantir que ambos (bid e ask) atendam o mínimo
+        if bid_price * adjusted_size < MIN_ORDER_VALUE:
+            adjusted_size = math.ceil((MIN_ORDER_VALUE / bid_price) * 100) / 100
+        if ask_price * adjusted_size < MIN_ORDER_VALUE:
+            adjusted_size = math.ceil((MIN_ORDER_VALUE / ask_price) * 100) / 100
 
         bid = Quote(price=bid_price, size=adjusted_size, side="BUY")
         ask = Quote(price=ask_price, size=adjusted_size, side="SELL")
@@ -274,28 +299,55 @@ class MarketMakerBot:
             state.our_bid_id = f"SIM_BID_{asset}_{int(time.time())}"
             state.our_ask_id = f"SIM_ASK_{asset}_{int(time.time())}"
         else:
-            # Enviar ordens reais
-            bid_id = await self.order_manager.submit_order(
-                market_id=market.market_id,
-                token=market.yes_token_id,
-                side="BUY",
-                price=bid.price,
-                size=bid.size,
-                order_type="GTC",
-            )
-            if bid_id:
-                state.our_bid_id = bid_id
-
-            ask_id = await self.order_manager.submit_order(
-                market_id=market.market_id,
-                token=market.yes_token_id,
-                side="SELL",
-                price=ask.price,
-                size=ask.size,
-                order_type="GTC",
-            )
-            if ask_id:
-                state.our_ask_id = ask_id
+            # Verificar saldo antes de criar ordens
+            # Nota: Ordem BID (BUY) precisa de saldo USDC, ordem ASK (SELL) precisa ter as shares
+            from .trading import get_balance
+            try:
+                current_balance = get_balance(self.settings)
+                bid_cost = bid.price * bid.size  # Custo da ordem BID (BUY)
+                
+                # Verificar se há saldo suficiente para ordem BID
+                if current_balance < bid_cost:
+                    logger.warning(f"{asset.upper()}: Saldo insuficiente para ordem BID (${current_balance:.2f} < ${bid_cost:.2f}), pulando")
+                    return
+                
+                # Tentar criar ordem BID primeiro
+                bid_id = await self.order_manager.submit_order(
+                    market_id=market.market_id,
+                    token=market.yes_token_id,
+                    side="BUY",
+                    price=bid.price,
+                    size=bid.size,
+                    order_type="GTC",
+                )
+                if bid_id:
+                    state.our_bid_id = bid_id
+                    logger.debug(f"{asset.upper()}: Ordem BID criada: {bid_id}")
+                else:
+                    logger.warning(f"{asset.upper()}: Falha ao criar ordem BID")
+                
+                # Tentar criar ordem ASK (pode falhar se não tiver shares, mas tentamos mesmo assim)
+                ask_id = await self.order_manager.submit_order(
+                    market_id=market.market_id,
+                    token=market.yes_token_id,
+                    side="SELL",
+                    price=ask.price,
+                    size=ask.size,
+                    order_type="GTC",
+                )
+                if ask_id:
+                    state.our_ask_id = ask_id
+                    logger.debug(f"{asset.upper()}: Ordem ASK criada: {ask_id}")
+                else:
+                    logger.debug(f"{asset.upper()}: Ordem ASK não criada (pode não ter shares suficientes)")
+                    
+            except Exception as e:
+                error_msg = str(e).lower()
+                if "not enough balance" in error_msg or "allowance" in error_msg:
+                    logger.warning(f"{asset.upper()}: Saldo/allowance insuficiente: {e}")
+                else:
+                    logger.error(f"{asset.upper()}: Erro ao criar ordens: {e}")
+                return
 
         state.last_quote_time = time.time()
         state.quotes_sent += 2

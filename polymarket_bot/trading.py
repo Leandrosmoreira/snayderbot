@@ -196,8 +196,9 @@ def place_order(settings: Settings, *, side: str, token_id: str, price: float, s
             side=BUY if side_up == "BUY" else SELL
         )
 
-        options = PartialCreateOrderOptions(neg_risk=True)
-        signed_order = client.create_order(order_args, options)
+        # NÃO usar neg_risk=True - causa "invalid signature" em algumas contas
+        # options = PartialCreateOrderOptions(neg_risk=True)
+        signed_order = client.create_order(order_args)  # SEM neg_risk
 
         tif_up = (tif or "GTC").upper()
         order_type = getattr(OrderType, tif_up, OrderType.GTC)
@@ -218,7 +219,8 @@ def place_orders_fast(settings: Settings, orders: list[dict], *, order_type: str
     ot = getattr(OrderType, tif_up, OrderType.GTC)
 
     # Pre-sign all orders
-    options = PartialCreateOrderOptions(neg_risk=True)
+    # NÃO usar neg_risk=True - causa "invalid signature" em algumas contas
+    # options = PartialCreateOrderOptions(neg_risk=True)
     signed_orders = []
     for order_params in orders:
         side_up = order_params["side"].upper()
@@ -228,7 +230,7 @@ def place_orders_fast(settings: Settings, orders: list[dict], *, order_type: str
             size=order_params["size"],
             side=BUY if side_up == "BUY" else SELL,
         )
-        signed_order = client.create_order(order_args, options)
+        signed_order = client.create_order(order_args)  # SEM neg_risk
         signed_orders.append(signed_order)
 
     # Post all orders

@@ -179,8 +179,9 @@ class OrderManager:
                 side=BUY if side == "BUY" else SELL,
             )
 
-            options = PartialCreateOrderOptions(neg_risk=True)
-            signed = self.client.create_order(order_args, options)
+            # NÃO usar neg_risk=True - causa "invalid signature" em algumas contas
+            # signed = self.client.create_order(order_args, PartialCreateOrderOptions(neg_risk=True))
+            signed = self.client.create_order(order_args)  # SEM neg_risk
 
             return signed
 
