@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: btc15m-backtest
+  labels:
+    name: btc15m-backtest
+    environment: production
+    project: polymarket-backtest

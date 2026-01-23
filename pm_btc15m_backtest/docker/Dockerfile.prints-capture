@@ -1,0 +1,38 @@
+# Layer B: Prints/Trade Tape Capture Service
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    SERVICE_NAME=prints-capture
+
+# Install dependencies
+RUN apt-get update && apt-get install -y \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy requirements
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy service code
+COPY src/core/ ./src/core/
+COPY src/layer_b_prints/ ./src/layer_b_prints/
+COPY config/ ./config/
+
+# Create data directories
+RUN mkdir -p /app/data/raw /app/logs
+
+# Non-root user
+RUN useradd -m -u 1000 appuser && \
+    chown -R appuser:appuser /app
+USER appuser
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -f http://localhost:8080/health || exit 1
+
+EXPOSE 8080 9090
+
+CMD ["python", "-m", "src.layer_b_prints.main_prints_capture"]

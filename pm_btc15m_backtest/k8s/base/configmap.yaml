@@ -1,0 +1,91 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: btc15m-config
+  namespace: btc15m-backtest
+data:
+  config.yaml: |
+    # Global settings
+    global:
+      environment: production
+      log_level: INFO
+      enable_layer_c: true
+      max_days_backfill: 30
+      timezone: UTC
+
+    # Polymarket API
+    polymarket:
+      api_base_url: https://gamma-api.polymarket.com
+      ws_clob_url: wss://ws-subscriptions-clob.polymarket.com/ws/market
+      rate_limit_per_sec: 10
+      timeout_sec: 30
+
+    # Market discovery
+    discovery:
+      target_market: BTC_15M
+      watch_ahead: 3
+      poll_interval_sec: 30
+      lookback_hours: 2
+      lookahead_hours: 24
+      filters:
+        keywords: ["BTC", "Bitcoin"]
+        duration_minutes: 15
+        exclude_resolved: true
+
+    # Phase definitions
+    phases:
+      pre_window_min: 20
+      winddown_min: 10
+
+    # Layer A: Order Book
+    book_capture:
+      enabled: true
+      levels: 20
+      throttle_ms: 200
+      stale_threshold_sec: 5
+      features:
+        - mid
+        - spread_bps
+        - imbalance_top5
+        - depth_bid_1k
+        - depth_ask_1k
+
+    # Layer B: Prints
+    prints_capture:
+      enabled: true
+      throttle_ms: 0
+      dedup_ttl_sec: 300
+      source: websocket
+
+    # Layer C: Wallet tracking
+    wallet_tracking:
+      enabled: true
+      wallets: []
+      confidence_threshold: 0.8
+
+    # Infrastructure
+    redis:
+      host: redis.btc15m-backtest.svc.cluster.local
+      port: 6379
+      db: 0
+
+    nats:
+      url: nats://nats.btc15m-backtest.svc.cluster.local:4222
+      max_reconnects: 10
+
+    influxdb:
+      url: http://influxdb.btc15m-backtest.svc.cluster.local:8086
+      org: polymarket
+      bucket: btc15m_metrics
+
+    postgresql:
+      host: postgresql.btc15m-backtest.svc.cluster.local
+      port: 5432
+      database: btc15m_metadata
+      user: btc15m
+
+    # Monitoring
+    monitoring:
+      metrics_port: 9090
+      health_port: 8080
+      enable_tracing: true

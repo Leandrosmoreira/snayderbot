@@ -1,0 +1,113 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: discovery
+  namespace: btc15m-backtest
+  labels:
+    app: discovery
+    component: core
+spec:
+  replicas: 1  # Single instance with leader election
+  selector:
+    matchLabels:
+      app: discovery
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: discovery
+        component: core
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: btc15m-service-account
+      containers:
+      - name: discovery
+        image: ghcr.io/your-org/polymarket-btc15m/discovery:latest
+        imagePullPolicy: Always
+        env:
+        - name: REDIS_HOST
+          value: "redis.btc15m-backtest.svc.cluster.local"
+        - name: REDIS_PORT
+          value: "6379"
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: btc15m-secrets
+              key: redis-password
+        - name: NATS_URL
+          value: "nats://nats.btc15m-backtest.svc.cluster.local:4222"
+        - name: CONFIG_PATH
+          value: "/config/config.yaml"
+        - name: LOG_LEVEL
+          value: "INFO"
+        - name: SERVICE_NAME
+          value: "discovery"
+        - name: POLYMARKET_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: btc15m-secrets
+              key: polymarket-api-key
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        - name: metrics
+          containerPort: 9090
+          protocol: TCP
+        volumeMounts:
+        - name: config
+          mountPath: /config
+          readOnly: true
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+      volumes:
+      - name: config
+        configMap:
+          name: btc15m-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: discovery
+  namespace: btc15m-backtest
+  labels:
+    app: discovery
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+  - name: metrics
+    port: 9090
+    targetPort: metrics
+  selector:
+    app: discovery

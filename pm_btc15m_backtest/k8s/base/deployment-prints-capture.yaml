@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prints-capture
+  namespace: btc15m-backtest
+  labels:
+    app: prints-capture
+    component: capture
+    layer: b
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: prints-capture
+  template:
+    metadata:
+      labels:
+        app: prints-capture
+        component: capture
+        layer: b
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      serviceAccountName: btc15m-service-account
+      containers:
+      - name: prints-capture
+        image: ghcr.io/your-org/polymarket-btc15m/prints-capture:latest
+        imagePullPolicy: Always
+        env:
+        - name: REDIS_HOST
+          value: "redis.btc15m-backtest.svc.cluster.local"
+        - name: NATS_URL
+          value: "nats://nats.btc15m-backtest.svc.cluster.local:4222"
+        - name: CONFIG_PATH
+          value: "/config/config.yaml"
+        - name: POLYMARKET_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: btc15m-secrets
+              key: polymarket-api-key
+        ports:
+        - name: http
+          containerPort: 8080
+        - name: metrics
+          containerPort: 9090
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        volumeMounts:
+        - name: config
+          mountPath: /config
+      volumes:
+      - name: config
+        configMap:
+          name: btc15m-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prints-capture
+  namespace: btc15m-backtest
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 8080
+  - name: metrics
+    port: 9090
+  selector:
+    app: prints-capture

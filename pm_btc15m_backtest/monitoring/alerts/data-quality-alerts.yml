@@ -1,0 +1,110 @@
+groups:
+- name: data_quality_alerts
+  interval: 1m
+  rules:
+  # Data completeness
+  - alert: LowDataQualityScore
+    expr: data_quality_score < 0.90
+    for: 5m
+    labels:
+      severity: warning
+      component: quality
+    annotations:
+      summary: "Low data quality score detected"
+      description: "Data quality score is {{ $value }} (threshold: 0.90). Date: {{ $labels.date }}"
+
+  - alert: CriticalDataQualityScore
+    expr: data_quality_score < 0.80
+    for: 2m
+    labels:
+      severity: critical
+      component: quality
+    annotations:
+      summary: "Critical data quality score"
+      description: "Data quality score is {{ $value }} (threshold: 0.80). Immediate attention required."
+
+  # Join coverage
+  - alert: LowJoinCoverage
+    expr: join_coverage_ratio < 0.95
+    for: 10m
+    labels:
+      severity: warning
+      component: joiner
+    annotations:
+      summary: "Low join coverage detected"
+      description: "Only {{ $value | humanizePercentage }} of prints have matching book snapshots"
+
+  # Duplicates
+  - alert: HighDuplicateRate
+    expr: (duplicates_removed_total / total_records_processed) > 0.05
+    for: 5m
+    labels:
+      severity: warning
+      component: quality
+    annotations:
+      summary: "High duplicate record rate"
+      description: "{{ $value | humanizePercentage }} of records are duplicates. Check dedup logic."
+
+  # Sequence gaps
+  - alert: SequenceGapsDetected
+    expr: increase(sequence_gaps_total[10m]) > 0
+    for: 1m
+    labels:
+      severity: warning
+      component: quality
+    annotations:
+      summary: "Sequence gaps detected in stream"
+      description: "{{ $value }} sequence gaps detected in {{ $labels.stream }} stream"
+
+  # Print volume anomalies
+  - alert: LowPrintVolume
+    expr: rate(prints_processed_total[5m]) < 0.1
+    for: 10m
+    labels:
+      severity: warning
+      component: capture
+    annotations:
+      summary: "Unusually low print volume"
+      description: "Only {{ $value }} prints/sec. Expected > 0.1 prints/sec during active markets."
+
+  - alert: NoPrintsReceived
+    expr: increase(prints_processed_total[15m]) == 0
+    for: 5m
+    labels:
+      severity: critical
+      component: capture
+    annotations:
+      summary: "No prints received"
+      description: "No prints received in the last 15 minutes. Check WebSocket connection."
+
+  # Book snapshot volume
+  - alert: LowBookSnapshotRate
+    expr: rate(book_snapshots_total[5m]) < 2
+    for: 10m
+    labels:
+      severity: warning
+      component: capture
+    annotations:
+      summary: "Low book snapshot rate"
+      description: "Only {{ $value }} snapshots/sec. Expected > 2/sec with 200ms throttle."
+
+  # Market discovery
+  - alert: NoActiveMarkets
+    expr: active_markets_count == 0
+    for: 5m
+    labels:
+      severity: critical
+      component: discovery
+    annotations:
+      summary: "No active BTC 15m markets found"
+      description: "Discovery service found 0 active markets. Check API connectivity or market availability."
+
+  - alert: InsufficientFutureMarkets
+    expr: future_markets_count < 3
+    for: 10m
+    labels:
+      severity: warning
+      component: discovery
+    annotations:
+      summary: "Less than 3 future markets available"
+      description: "Only {{ $value }} future markets found. Expected 3 for pre-market monitoring."

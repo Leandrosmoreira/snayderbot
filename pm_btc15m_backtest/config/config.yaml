@@ -1,0 +1,246 @@
+# Main configuration file for BTC 15m Backtest Pipeline
+
+global:
+  environment: ${ENVIRONMENT:development}
+  log_level: ${LOG_LEVEL:INFO}
+  enable_layer_c: ${ENABLE_LAYER_C:true}
+  max_days_backfill: ${MAX_DAYS_BACKFILL:30}
+  timezone: UTC
+
+# Polymarket API configuration
+polymarket:
+  api_base_url: ${POLYMARKET_API_BASE_URL:https://gamma-api.polymarket.com}
+  ws_clob_url: ${POLYMARKET_WS_CLOB_URL:wss://ws-subscriptions-clob.polymarket.com/ws/market}
+  api_key: ${POLYMARKET_API_KEY}
+  rate_limit_per_sec: 10
+  timeout_sec: 30
+  retry_attempts: 3
+  retry_backoff_sec: [1, 2, 4, 8, 16, 30]
+
+# Market discovery settings
+discovery:
+  target_market: BTC_15M
+  watch_ahead: 3  # Monitor 3 future markets
+  poll_interval_sec: 30
+  lookback_hours: 2
+  lookahead_hours: 24
+  filters:
+    keywords:
+      - "BTC"
+      - "Bitcoin"
+    duration_minutes: 15
+    exclude_resolved: true
+    min_liquidity_usd: 0  # No minimum liquidity filter
+
+# Phase definitions
+phases:
+  pre_window_min: 20      # Start capturing 20 minutes before event start
+  winddown_min: 10        # Continue 10 minutes after event end
+  phase_transitions:
+    pre_to_active: event_start_ms
+    active_to_winddown: event_end_ms_minus_2min
+
+# Layer A: Order Book Capture
+book_capture:
+  enabled: true
+  levels: 20              # Capture top 20 bid/ask levels
+  throttle_ms: 200        # Snapshot every 200ms maximum
+  ws_reconnect_delay_sec: [1, 2, 4, 8, 16, 30]
+  stale_threshold_sec: 5  # Mark book stale if no update for 5s
+  features:
+    - mid
+    - spread_bps
+    - imbalance_top5
+    - imbalance_top10
+    - depth_bid_1k
+    - depth_ask_1k
+    - depth_bid_5k
+    - depth_ask_5k
+    - queue_at_best_bid
+    - queue_at_best_ask
+    - volatility_1s
+    - volatility_5s
+
+# Layer B: Prints/Trades Capture
+prints_capture:
+  enabled: true
+  throttle_ms: 0          # No throttle, capture all trades
+  dedup_ttl_sec: 300      # Keep dedup cache for 5 minutes
+  source: websocket       # websocket | rest_poll
+  rest_poll_interval_ms: 500
+  batch_size: 100
+
+# Layer C: Wallet Tracking
+wallet_tracking:
+  enabled: ${ENABLE_LAYER_C:true}
+  wallets:
+    # Add wallet addresses to track
+    # - address: "0x..."
+    #   label: "gabagool"
+    #   poll_interval_sec: 10
+  poll_interval_sec: 10
+  confidence_threshold: 0.8
+  max_concurrent_fetches: 5
+
+# Stream Joiner
+joiner:
+  schedule: "0 2 * * *"   # Daily at 02:00 UTC (cron format)
+  join_tolerance_ms: 100  # Join window tolerance
+  output_format: parquet  # parquet | csv
+  compression: snappy     # snappy | gzip | zstd
+  partition_by:
+    - date
+    - market_id
+  feature_engineering:
+    enabled: true
+    rolling_windows_sec: [1, 5, 10, 30, 60]
+    post_fill_windows_ms: [250, 1000, 3000]
+
+# Replay Engine
+replay:
+  playback_speed: 100x    # 1x | 10x | 100x | instant
+  scenarios:
+    - name: S0_baseline
+      description: "Trade only rank=0 when phase=active"
+      enabled_phases: [active]
+      enabled_ranks: [0]
+
+    - name: S1_pre_active
+      description: "Trade rank=0 from phase=pre onwards"
+      enabled_phases: [pre, active]
+      enabled_ranks: [0]
+
+    - name: S2_observe_next3
+      description: "Trade rank=0 active, observe rank 1-3"
+      enabled_phases: [active]
+      enabled_ranks: [0]
+      observe_ranks: [1, 2, 3]
+
+    - name: S3_warm_start
+      description: "Small size in pre (rank 0,1), full size in active"
+      rules:
+        - phase: pre
+          ranks: [0, 1]
+          size_multiplier: 0.2
+        - phase: active
+          ranks: [0]
+          size_multiplier: 1.0
+
+  simulation:
+    order_type: passive    # passive | aggressive
+    spread_offset_bps: 5   # Place orders 5bps from mid
+    max_position_size: 1000
+    fill_probability: 0.8  # Assume 80% fill rate when price matches
+
+# KPI Calculation
+kpi:
+  segments:
+    - [phase, rank]
+    - [phase]
+    - [rank]
+  metrics:
+    microstructure:
+      - spread_bps
+      - imbalance
+      - depth
+      - volatility
+    execution:
+      - fill_rate
+      - adverse_selection
+      - effective_spread
+      - inventory_drift
+    performance:
+      - pnl_total
+      - pnl_sharpe
+      - max_drawdown
+      - win_rate
+  statistical_tests:
+    - type: ttest
+      compare: [S0_baseline, S1_pre_active]
+      metric: pnl_total_usd
+    - type: bootstrap
+      iterations: 1000
+      confidence_level: 0.95
+  report_formats: [json, html, pdf]
+
+# Infrastructure
+redis:
+  host: ${REDIS_HOST:localhost}
+  port: ${REDIS_PORT:6379}
+  db: ${REDIS_DB:0}
+  password: ${REDIS_PASSWORD:}
+  max_connections: 50
+  socket_timeout_sec: 5
+  socket_connect_timeout_sec: 5
+
+nats:
+  url: ${NATS_URL:nats://localhost:4222}
+  max_reconnects: ${NATS_MAX_RECONNECTS:10}
+  reconnect_time_wait_sec: 2
+  max_pending_messages: 65536
+  jetstream:
+    enabled: true
+    domain: btc15m
+
+s3:
+  bucket: ${S3_BUCKET:btc15m-backtest-raw}
+  region: ${AWS_REGION:us-east-1}
+  prefix_raw: raw/
+  prefix_processed: processed/
+  prefix_reports: reports/
+  server_side_encryption: AES256
+  multipart_threshold_mb: 100
+
+influxdb:
+  url: ${INFLUXDB_URL:http://localhost:8086}
+  org: ${INFLUXDB_ORG:polymarket}
+  bucket: ${INFLUXDB_BUCKET:btc15m_metrics}
+  token: ${INFLUXDB_TOKEN}
+  timeout_sec: 10
+  batch_size: 1000
+
+postgresql:
+  host: ${POSTGRES_HOST:localhost}
+  port: ${POSTGRES_PORT:5432}
+  database: ${POSTGRES_DB:btc15m_metadata}
+  user: ${POSTGRES_USER:btc15m}
+  password: ${POSTGRES_PASSWORD}
+  min_pool_size: 2
+  max_pool_size: 10
+  command_timeout_sec: 60
+
+# Monitoring
+monitoring:
+  metrics_port: ${METRICS_PORT:9090}
+  health_port: ${HEALTH_PORT:8080}
+  enable_tracing: ${ENABLE_TRACING:false}
+  jaeger_agent_host: ${JAEGER_AGENT_HOST:localhost}
+  jaeger_agent_port: ${JAEGER_AGENT_PORT:6831}
+  service_name: btc15m-backtest
+
+  alerts:
+    - name: CaptureServiceDown
+      condition: "up{job='book-capture'} == 0"
+      duration: 1m
+      severity: critical
+
+    - name: DataGapDetected
+      condition: "book_gap_seconds > 30"
+      duration: 30s
+      severity: warning
+
+    - name: HighLatency
+      condition: "histogram_quantile(0.95, ws_latency_ms) > 500"
+      duration: 2m
+      severity: warning
+
+# Logging
+logging:
+  format: json  # json | text
+  output: stdout  # stdout | file
+  file_path: /app/logs/app.log
+  rotation: daily
+  retention_days: 30
+  fields:
+    service: btc15m-backtest
+    environment: ${ENVIRONMENT:development}

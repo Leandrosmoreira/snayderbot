@@ -1,0 +1,68 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: daily-joiner
+  namespace: btc15m-backtest
+  labels:
+    app: joiner
+    component: batch
+spec:
+  # Run daily at 02:00 UTC
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid  # Don't run concurrent jobs
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      activeDeadlineSeconds: 3600  # 1 hour timeout
+      template:
+        metadata:
+          labels:
+            app: joiner
+            component: batch
+        spec:
+          serviceAccountName: btc15m-service-account
+          restartPolicy: OnFailure
+          containers:
+          - name: joiner
+            image: ghcr.io/your-org/polymarket-btc15m/joiner:latest
+            imagePullPolicy: Always
+            env:
+            - name: REDIS_HOST
+              value: "redis.btc15m-backtest.svc.cluster.local"
+            - name: POSTGRES_HOST
+              value: "postgresql.btc15m-backtest.svc.cluster.local"
+            - name: POSTGRES_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: btc15m-secrets
+                  key: postgres-connection-string
+            - name: CONFIG_PATH
+              value: "/config/config.yaml"
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: btc15m-secrets
+                  key: aws-access-key-id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: btc15m-secrets
+                  key: aws-secret-access-key
+            - name: DATE
+              value: "{{ date -1d }}"  # Process previous day
+            resources:
+              requests:
+                cpu: 1000m
+                memory: 2Gi
+              limits:
+                cpu: 4000m
+                memory: 8Gi
+            volumeMounts:
+            - name: config
+              mountPath: /config
+          volumes:
+          - name: config
+            configMap:
+              name: btc15m-config

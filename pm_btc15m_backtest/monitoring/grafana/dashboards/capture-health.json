@@ -1,0 +1,189 @@
+{
+  "dashboard": {
+    "title": "BTC 15m Backtest - Capture Health",
+    "uid": "btc15m-capture-health",
+    "tags": ["btc15m", "capture", "health"],
+    "timezone": "UTC",
+    "schemaVersion": 36,
+    "version": 1,
+    "refresh": "10s",
+    "time": {
+      "from": "now-6h",
+      "to": "now"
+    },
+    "panels": [
+      {
+        "id": 1,
+        "title": "Service Uptime",
+        "type": "stat",
+        "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+        "targets": [
+          {
+            "expr": "up{job=~\"discovery|book-capture|prints-capture|wallet-tracker\"}",
+            "legendFormat": "{{ job }}"
+          }
+        ],
+        "options": {
+          "colorMode": "background",
+          "graphMode": "none",
+          "textMode": "auto"
+        },
+        "fieldConfig": {
+          "defaults": {
+            "mappings": [
+              {"value": 1, "text": "UP", "color": "green"},
+              {"value": 0, "text": "DOWN", "color": "red"}
+            ]
+          }
+        }
+      },
+      {
+        "id": 2,
+        "title": "WebSocket Latency (p95)",
+        "type": "graph",
+        "gridPos": {"x": 6, "y": 0, "w": 12, "h": 8},
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(ws_latency_ms_bucket[5m]))",
+            "legendFormat": "{{ job }} - p95"
+          },
+          {
+            "expr": "histogram_quantile(0.50, rate(ws_latency_ms_bucket[5m]))",
+            "legendFormat": "{{ job }} - p50"
+          }
+        ],
+        "yaxes": [
+          {"label": "Latency (ms)", "format": "ms"},
+          {}
+        ],
+        "thresholds": [
+          {"value": 500, "color": "yellow"},
+          {"value": 1000, "color": "red"}
+        ]
+      },
+      {
+        "id": 3,
+        "title": "Active Markets",
+        "type": "stat",
+        "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+        "targets": [
+          {
+            "expr": "active_markets_count",
+            "legendFormat": "Active (Rank 0)"
+          },
+          {
+            "expr": "future_markets_count",
+            "legendFormat": "Future (Rank 1-3)"
+          }
+        ],
+        "options": {
+          "colorMode": "value",
+          "graphMode": "area"
+        }
+      },
+      {
+        "id": 4,
+        "title": "Book Snapshots Rate",
+        "type": "graph",
+        "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+        "targets": [
+          {
+            "expr": "rate(book_snapshots_total[1m])",
+            "legendFormat": "{{ market_id }}"
+          }
+        ],
+        "yaxes": [
+          {"label": "Snapshots/sec", "format": "short"},
+          {}
+        ]
+      },
+      {
+        "id": 5,
+        "title": "Prints Rate",
+        "type": "graph",
+        "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+        "targets": [
+          {
+            "expr": "rate(prints_processed_total[1m])",
+            "legendFormat": "{{ market_id }}"
+          }
+        ],
+        "yaxes": [
+          {"label": "Prints/sec", "format": "short"},
+          {}
+        ]
+      },
+      {
+        "id": 6,
+        "title": "Data Quality Score",
+        "type": "gauge",
+        "gridPos": {"x": 0, "y": 16, "w": 8, "h": 6},
+        "targets": [
+          {
+            "expr": "data_quality_score",
+            "legendFormat": "Quality Score"
+          }
+        ],
+        "options": {
+          "showThresholdLabels": true,
+          "showThresholdMarkers": true
+        },
+        "fieldConfig": {
+          "defaults": {
+            "min": 0,
+            "max": 1,
+            "thresholds": {
+              "steps": [
+                {"value": 0, "color": "red"},
+                {"value": 0.8, "color": "yellow"},
+                {"value": 0.95, "color": "green"}
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 7,
+        "title": "NATS Message Lag",
+        "type": "graph",
+        "gridPos": {"x": 8, "y": 16, "w": 8, "h": 6},
+        "targets": [
+          {
+            "expr": "nats_jetstream_consumer_num_pending",
+            "legendFormat": "{{ stream_name }}"
+          }
+        ],
+        "alert": {
+          "conditions": [
+            {
+              "evaluator": {"params": [1000], "type": "gt"},
+              "operator": {"type": "and"},
+              "query": {"params": ["A", "5m", "now"]},
+              "reducer": {"params": [], "type": "avg"},
+              "type": "query"
+            }
+          ],
+          "executionErrorState": "alerting",
+          "name": "High NATS Lag",
+          "noDataState": "no_data"
+        }
+      },
+      {
+        "id": 8,
+        "title": "Error Rate",
+        "type": "graph",
+        "gridPos": {"x": 16, "y": 16, "w": 8, "h": 6},
+        "targets": [
+          {
+            "expr": "rate(errors_total[5m])",
+            "legendFormat": "{{ job }} - {{ error_type }}"
+          }
+        ],
+        "yaxes": [
+          {"label": "Errors/sec", "format": "short"},
+          {}
+        ]
+      }
+    ]
+  }
+}

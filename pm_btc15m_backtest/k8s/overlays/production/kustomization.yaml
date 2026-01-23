@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: btc15m-backtest
+
+bases:
+- ../../base
+
+patchesStrategicMerge:
+- patch-resources.yaml
+
+images:
+- name: ghcr.io/your-org/polymarket-btc15m/discovery
+  newTag: v1.0.0
+- name: ghcr.io/your-org/polymarket-btc15m/book-capture
+  newTag: v1.0.0
+- name: ghcr.io/your-org/polymarket-btc15m/prints-capture
+  newTag: v1.0.0
+- name: ghcr.io/your-org/polymarket-btc15m/joiner
+  newTag: v1.0.0
+
+commonLabels:
+  environment: production
+
+configMapGenerator:
+- name: btc15m-config
+  behavior: merge
+  literals:
+  - global.environment=production
+  - global.log_level=INFO

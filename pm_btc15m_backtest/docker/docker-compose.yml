@@ -1,0 +1,296 @@
+version: '3.8'
+
+# Docker Compose for local development
+# This setup runs all infrastructure services and microservices locally
+
+services:
+  # Infrastructure Services
+  redis:
+    image: redis:7-alpine
+    container_name: btc15m-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - btc15m-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  nats:
+    image: nats:2-alpine
+    container_name: btc15m-nats
+    command: "-js -m 8222 -D"
+    ports:
+      - "4222:4222"  # Client connections
+      - "8222:8222"  # Monitoring
+      - "6222:6222"  # Cluster
+    volumes:
+      - nats-data:/data
+    networks:
+      - btc15m-net
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8222/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  influxdb:
+    image: influxdb:2
+    container_name: btc15m-influxdb
+    ports:
+      - "8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_ORG: polymarket
+      DOCKER_INFLUXDB_INIT_BUCKET: btc15m_metrics
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: admin123456
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: dev-token-12345
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+    networks:
+      - btc15m-net
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: btc15m-postgres
+    environment:
+      POSTGRES_DB: btc15m_metadata
+      POSTGRES_USER: btc15m
+      POSTGRES_PASSWORD: dev123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - btc15m-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U btc15m"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # Monitoring Stack
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: btc15m-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    networks:
+      - btc15m-net
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: btc15m-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_INSTALL_PLUGINS: redis-datasource
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
+    networks:
+      - btc15m-net
+    depends_on:
+      - prometheus
+      - influxdb
+
+  # Application Services
+  discovery:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.discovery
+    container_name: btc15m-discovery
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      NATS_URL: nats://nats:4222
+      CONFIG_PATH: /app/config/config.yaml
+      LOG_LEVEL: DEBUG
+    ports:
+      - "8081:8080"
+      - "9091:9090"
+    volumes:
+      - ../config:/app/config
+      - ../data:/app/data
+    networks:
+      - btc15m-net
+    depends_on:
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    restart: unless-stopped
+
+  book-capture:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.book-capture
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      NATS_URL: nats://nats:4222
+      CONFIG_PATH: /app/config/config.yaml
+      LOG_LEVEL: DEBUG
+    ports:
+      - "8082:8080"
+      - "9092:9090"
+    volumes:
+      - ../config:/app/config
+      - ../data:/app/data
+    networks:
+      - btc15m-net
+    depends_on:
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      discovery:
+        condition: service_started
+    deploy:
+      replicas: 2
+    restart: unless-stopped
+
+  prints-capture:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.prints-capture
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      NATS_URL: nats://nats:4222
+      CONFIG_PATH: /app/config/config.yaml
+      LOG_LEVEL: DEBUG
+    ports:
+      - "8083:8080"
+      - "9093:9090"
+    volumes:
+      - ../config:/app/config
+      - ../data:/app/data
+    networks:
+      - btc15m-net
+    depends_on:
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      discovery:
+        condition: service_started
+    deploy:
+      replicas: 2
+    restart: unless-stopped
+
+  wallet-tracker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.wallet-tracker
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      NATS_URL: nats://nats:4222
+      CONFIG_PATH: /app/config/config.yaml
+      LOG_LEVEL: DEBUG
+      ENABLE_LAYER_C: "true"
+    ports:
+      - "8084:8080"
+      - "9094:9090"
+    volumes:
+      - ../config:/app/config
+      - ../data:/app/data
+    networks:
+      - btc15m-net
+    depends_on:
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      discovery:
+        condition: service_started
+    restart: unless-stopped
+
+  # Batch Jobs (run manually or via cron)
+  joiner:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.joiner
+    container_name: btc15m-joiner
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: btc15m_metadata
+      POSTGRES_USER: btc15m
+      POSTGRES_PASSWORD: dev123
+      CONFIG_PATH: /app/config/config.yaml
+      LOG_LEVEL: DEBUG
+    volumes:
+      - ../config:/app/config
+      - ../data:/app/data
+    networks:
+      - btc15m-net
+    depends_on:
+      - postgres
+    profiles:
+      - batch  # Only start with --profile batch
+
+  replay:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.replay
+    container_name: btc15m-replay
+    environment:
+      CONFIG_PATH: /app/config/config.yaml
+      LOG_LEVEL: DEBUG
+    volumes:
+      - ../config:/app/config
+      - ../data:/app/data
+    networks:
+      - btc15m-net
+    profiles:
+      - batch
+
+  kpi:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.kpi
+    container_name: btc15m-kpi
+    environment:
+      CONFIG_PATH: /app/config/config.yaml
+      LOG_LEVEL: DEBUG
+    volumes:
+      - ../config:/app/config
+      - ../data:/app/data
+    networks:
+      - btc15m-net
+    profiles:
+      - batch
+
+networks:
+  btc15m-net:
+    driver: bridge
+
+volumes:
+  redis-data:
+  nats-data:
+  influxdb-data:
+  postgres-data:
+  prometheus-data:
+  grafana-data:

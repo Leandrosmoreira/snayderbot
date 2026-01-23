@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: btc15m-backtest
+
+resources:
+- namespace.yaml
+- configmap.yaml
+- secret.yaml
+- rbac.yaml
+- deployment-discovery.yaml
+- deployment-book-capture.yaml
+- deployment-prints-capture.yaml
+- cronjob-joiner.yaml
+
+commonLabels:
+  project: polymarket-btc15m-backtest
+  managed-by: kustomize
+
+commonAnnotations:
+  owner: quant-team
+  contact: quant@example.com

@@ -1,0 +1,139 @@
+groups:
+- name: capture_service_alerts
+  interval: 30s
+  rules:
+  # Service availability alerts
+  - alert: CaptureServiceDown
+    expr: up{job=~"discovery|book-capture|prints-capture"} == 0
+    for: 1m
+    labels:
+      severity: critical
+      component: capture
+    annotations:
+      summary: "Capture service {{ $labels.job }} is down"
+      description: "{{ $labels.job }} has been down for more than 1 minute. Pod: {{ $labels.kubernetes_pod_name }}"
+
+  - alert: MultipleServiceInstances Down
+    expr: count(up{job="book-capture"} == 1) < 2
+    for: 2m
+    labels:
+      severity: critical
+      component: capture
+    annotations:
+      summary: "Book capture service has less than 2 healthy instances"
+      description: "Only {{ $value }} instances of book-capture are running. Expected at least 2."
+
+  # Latency alerts
+  - alert: HighWebSocketLatency
+    expr: histogram_quantile(0.95, rate(ws_latency_ms_bucket[5m])) > 500
+    for: 2m
+    labels:
+      severity: warning
+      component: capture
+    annotations:
+      summary: "High WebSocket latency detected"
+      description: "95th percentile WebSocket latency is {{ $value }}ms (threshold: 500ms)"
+
+  - alert: CriticalWebSocketLatency
+    expr: histogram_quantile(0.95, rate(ws_latency_ms_bucket[5m])) > 1000
+    for: 1m
+    labels:
+      severity: critical
+      component: capture
+    annotations:
+      summary: "Critical WebSocket latency detected"
+      description: "95th percentile WebSocket latency is {{ $value }}ms (threshold: 1000ms)"
+
+  # Data quality alerts
+  - alert: DataGapDetected
+    expr: book_gap_seconds > 30
+    for: 30s
+    labels:
+      severity: warning
+      component: capture
+    annotations:
+      summary: "Data gap detected in book snapshots"
+      description: "Gap of {{ $value }} seconds detected in market {{ $labels.market_id }}"
+
+  - alert: CriticalDataGap
+    expr: book_gap_seconds > 120
+    for: 10s
+    labels:
+      severity: critical
+      component: capture
+    annotations:
+      summary: "Critical data gap detected"
+      description: "Gap of {{ $value }} seconds detected in market {{ $labels.market_id }}. Data integrity compromised."
+
+  - alert: StaleBookDetected
+    expr: increase(stale_book_events_total[5m]) > 5
+    for: 1m
+    labels:
+      severity: warning
+      component: capture
+    annotations:
+      summary: "Multiple stale book events detected"
+      description: "{{ $value }} stale book events in the last 5 minutes for {{ $labels.job }}"
+
+  # Message queue alerts
+  - alert: HighNATSLag
+    expr: nats_jetstream_consumer_num_pending > 1000
+    for: 5m
+    labels:
+      severity: warning
+      component: messaging
+    annotations:
+      summary: "High message lag in NATS stream"
+      description: "{{ $value }} messages pending in stream {{ $labels.stream_name }}"
+
+  - alert: NATSStreamFull
+    expr: (nats_jetstream_stream_bytes / nats_jetstream_stream_max_bytes) > 0.9
+    for: 5m
+    labels:
+      severity: critical
+      component: messaging
+    annotations:
+      summary: "NATS stream nearly full"
+      description: "Stream {{ $labels.stream_name }} is {{ $value | humanizePercentage }} full"
+
+  # Resource alerts
+  - alert: HighMemoryUsage
+    expr: container_memory_usage_bytes{pod=~".*-capture.*"} / container_spec_memory_limit_bytes > 0.9
+    for: 5m
+    labels:
+      severity: warning
+      component: infrastructure
+    annotations:
+      summary: "High memory usage detected"
+      description: "Pod {{ $labels.pod }} is using {{ $value | humanizePercentage }} of memory limit"
+
+  - alert: HighCPUUsage
+    expr: rate(container_cpu_usage_seconds_total{pod=~".*-capture.*"}[5m]) > 0.8
+    for: 10m
+    labels:
+      severity: warning
+      component: infrastructure
+    annotations:
+      summary: "High CPU usage detected"
+      description: "Pod {{ $labels.pod }} is using {{ $value | humanizePercentage }} of CPU"
+
+  # Rate limiting alerts
+  - alert: PolymarketRateLimitApproaching
+    expr: rate(polymarket_api_requests_total[1m]) > 8
+    for: 2m
+    labels:
+      severity: warning
+      component: api
+    annotations:
+      summary: "Approaching Polymarket API rate limit"
+      description: "Current rate: {{ $value }} req/s. Limit: 10 req/s"
+
+  - alert: PolymarketRateLimitErrors
+    expr: increase(polymarket_api_errors_total{error_type="rate_limit"}[5m]) > 5
+    for: 1m
+    labels:
+      severity: critical
+      component: api
+    annotations:
+      summary: "Multiple Polymarket API rate limit errors"
+      description: "{{ $value }} rate limit errors in the last 5 minutes"

@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: book-capture
+spec:
+  replicas: 4
+  template:
+    spec:
+      containers:
+      - name: book-capture
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            cpu: 2000m
+            memory: 2Gi
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: book-capture-hpa
+spec:
+  minReplicas: 4
+  maxReplicas: 20

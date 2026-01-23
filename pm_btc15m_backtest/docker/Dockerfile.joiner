@@ -1,0 +1,40 @@
+# Stream Joiner & Processor (Batch Job)
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    SERVICE_NAME=joiner
+
+# Install dependencies
+RUN apt-get update && apt-get install -y \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy requirements (includes pandas, polars, pyarrow)
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy service code
+COPY src/core/ ./src/core/
+COPY src/joiner/ ./src/joiner/
+COPY config/ ./config/
+
+# Create data directories
+RUN mkdir -p /app/data/processed /app/logs
+
+# Non-root user
+RUN useradd -m -u 1000 appuser && \
+    chown -R appuser:appuser /app
+USER appuser
+
+# Health check (for batch jobs, check if process is running)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD pgrep -f "python -m src.joiner" || exit 1
+
+# Resource recommendations (batch job)
+# CPU: 1000m-2000m
+# Memory: 2Gi-4Gi
+
+CMD ["python", "-m", "src.joiner.main_join"]

@@ -1,0 +1,42 @@
+# Layer A: Order Book Capture Service
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    SERVICE_NAME=book-capture
+
+# Install dependencies
+RUN apt-get update && apt-get install -y \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy requirements
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy service code
+COPY src/core/ ./src/core/
+COPY src/layer_a_book/ ./src/layer_a_book/
+COPY config/ ./config/
+
+# Create data directories
+RUN mkdir -p /app/data/raw /app/logs
+
+# Non-root user
+RUN useradd -m -u 1000 appuser && \
+    chown -R appuser:appuser /app
+USER appuser
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -f http://localhost:8080/health || exit 1
+
+EXPOSE 8080 9090
+
+# Resource recommendations
+# CPU: 100m-500m
+# Memory: 256Mi-512Mi
+
+CMD ["python", "-m", "src.layer_a_book.main_book_capture"]
