@@ -24,6 +24,7 @@ from nautilus_trader.common.enums import LogColor
 
 from ..config.strategy import MarketMakerStrategyConfig
 from ..config.risk import MarketMakerRiskConfig
+from ...fast_logger import FastTradeLogger
 
 
 class MarketMakerBasicStrategy(Strategy):
@@ -87,6 +88,9 @@ class MarketMakerBasicStrategy(Strategy):
         self._total_quotes_sent: int = 0
         self._total_fills: int = 0
         self._total_requotes: int = 0
+
+        # Fast logger for JSONL logs
+        self._trade_logger = FastTradeLogger(log_dir="logs/nautilus", format="jsonl")
 
     # ==================== Lifecycle Callbacks ====================
 
@@ -161,8 +165,15 @@ class MarketMakerBasicStrategy(Strategy):
         for inst_id in list(self._active_quotes.keys()):
             self._cancel_quotes(inst_id)
 
+        # Stop logger
+        self._trade_logger.stop()
+
         # Print summary
         self._print_summary()
+
+        # Log file location
+        stats = self._trade_logger.get_stats()
+        self.log.info(f"\nLogs saved to: {stats['trades_file']}")
 
         self.log.info("=" * 70 + "\n", color=LogColor.YELLOW)
 
@@ -251,6 +262,16 @@ class MarketMakerBasicStrategy(Strategy):
             f"Position: ${self._positions_usd[instrument_id]:.2f}",
             color=LogColor.GREEN,
         )
+
+        # Log to JSONL
+        self._trade_logger.log_event("fill", {
+            "instrument": str(instrument_id.symbol),
+            "side": str(event.order_side),
+            "price": float(event.last_px),
+            "size": float(event.last_qty),
+            "value_usd": fill_value,
+            "position_usd": self._positions_usd[instrument_id],
+        })
 
         # Check loss limits
         position_abs = abs(self._positions_usd[instrument_id])
@@ -505,6 +526,17 @@ class MarketMakerBasicStrategy(Strategy):
             f"ASK {ask} x {ask_size:.2f} | "
             f"Spread: {spread_pct:.2f}%"
         )
+
+        # Log to JSONL
+        self._trade_logger.log_event("quote", {
+            "instrument": str(instrument_id.symbol),
+            "bid_price": float(bid),
+            "bid_size": float(bid_size),
+            "ask_price": float(ask),
+            "ask_size": float(ask_size),
+            "spread_pct": float(spread_pct),
+            "mid_price": float((bid + ask) / Decimal("2")),
+        })
 
     def _print_summary(self):
         """Print strategy summary."""
