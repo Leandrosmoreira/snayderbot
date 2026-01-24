@@ -26,3 +26,7 @@ pyarrow>=14.0.0  # For parquet support
 # Optional: Jupyter notebooks
 jupyter>=1.0.0
 ipykernel>=6.0.0
+
+# Nautilus Trader - High-performance algorithmic trading platform
+nautilus_trader>=1.190.0
+msgspec>=0.18.0  # High-performance serialization (used by Nautilus)
