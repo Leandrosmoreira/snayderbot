@@ -67,7 +67,8 @@ class PolymarketExecutionClient(LiveExecutionClient):
         loop: asyncio.AbstractEventLoop,
         msgbus: MessageBus,
         cache: Cache,
-        settings: dict,
+        settings,
+        config: dict = None,
     ):
         """
         Initialize execution client.
@@ -76,7 +77,8 @@ class PolymarketExecutionClient(LiveExecutionClient):
             loop: Event loop
             msgbus: Message bus for publishing events
             cache: Cache for orders and positions
-            settings: Settings dict from config.py
+            settings: Settings object from config.py
+            config: Optional dict with additional configuration overrides
         """
         super().__init__(
             loop=loop,
@@ -87,11 +89,12 @@ class PolymarketExecutionClient(LiveExecutionClient):
             cache=cache,
         )
 
-        # Settings
+        # Settings and config
         self._settings = settings
-        self._fill_check_interval = settings.get("fill_check_interval", 2.0)  # 2s
+        self._config = config or {}
+        self._fill_check_interval = self._config.get("fill_check_interval", 2.0)  # 2s
 
-        # Polymarket client
+        # Polymarket client (needs Settings object, not dict)
         self._client = get_client(settings)
 
         # Order manager

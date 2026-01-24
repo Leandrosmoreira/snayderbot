@@ -54,7 +54,8 @@ class PolymarketDataClient(LiveDataClient):
         loop: asyncio.AbstractEventLoop,
         msgbus: MessageBus,
         cache: Cache,
-        settings: dict,
+        settings,
+        config: dict = None,
     ):
         """
         Initialize data client.
@@ -63,7 +64,8 @@ class PolymarketDataClient(LiveDataClient):
             loop: Event loop
             msgbus: Message bus for publishing data
             cache: Cache for instruments and data
-            settings: Settings dict from config.py
+            settings: Settings object from config.py
+            config: Optional dict with additional configuration overrides
         """
         super().__init__(
             loop=loop,
@@ -73,13 +75,20 @@ class PolymarketDataClient(LiveDataClient):
             cache=cache,
         )
 
-        # Settings
+        # Settings and config
         self._settings = settings
-        self._assets = settings.get("asset_list", ["btc", "eth", "sol"])
-        self._update_interval = settings.get("data_update_interval", 1.0)  # 1s
-        self._rollover_check_interval = settings.get("rollover_check_interval", 10.0)  # 10s
+        self._config = config or {}
 
-        # Polymarket client
+        # Extract configuration (prefer config dict, fallback to settings)
+        if hasattr(settings, 'asset_list'):
+            self._assets = settings.asset_list
+        else:
+            self._assets = self._config.get("asset_list", ["btc", "eth", "sol"])
+
+        self._update_interval = self._config.get("data_update_interval", 1.0)  # 1s
+        self._rollover_check_interval = self._config.get("rollover_check_interval", 10.0)  # 10s
+
+        # Polymarket client (needs Settings object, not dict)
         self._client = get_client(settings)
 
         # Market manager (15min rollover detection)

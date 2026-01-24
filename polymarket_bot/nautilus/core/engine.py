@@ -165,25 +165,21 @@ class PolymarketTradingEngine:
         """Register data and execution adapters."""
         loop = asyncio.get_event_loop()
 
-        # Settings dict for adapters
-        settings_dict = {
+        # Config dict for adapters (additional configuration overrides)
+        config_dict = {
             "asset_list": self._strategy_config.assets,
-            "dry_run": self._dry_run,
             "data_update_interval": 1.0,  # 1s orderbook polling
             "fill_check_interval": 2.0,  # 2s fill checking
             "rollover_check_interval": 10.0,  # 10s rollover check
         }
-
-        # Add settings from config.py
-        if hasattr(self._settings, '__dict__'):
-            settings_dict.update(self._settings.__dict__)
 
         # Create data client
         self._data_client = PolymarketDataClient(
             loop=loop,
             msgbus=self._node.msgbus,
             cache=self._node.cache,
-            settings=settings_dict,
+            settings=self._settings,  # Pass Settings object
+            config=config_dict,  # Pass additional config as dict
         )
 
         # Create execution client
@@ -191,7 +187,8 @@ class PolymarketTradingEngine:
             loop=loop,
             msgbus=self._node.msgbus,
             cache=self._node.cache,
-            settings=settings_dict,
+            settings=self._settings,  # Pass Settings object
+            config=config_dict,  # Pass additional config as dict
         )
 
         # Register clients with node
