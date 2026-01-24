@@ -6,6 +6,15 @@ Features:
 - Cancel/Replace on price threshold
 - Risk limits (position, loss, orders)
 - Spread tracking and validation
+- POST-ONLY enforcement (garante maker fees, evita taker fees)
+
+POST-ONLY Protection:
+  Todas as ordens são POST-ONLY, garantindo:
+  - Não cruza o orderbook (não vira taker)
+  - Recebe rebate em vez de pagar taxa
+  - Se ordem cruzaria o book, é automaticamente ajustada ou rejeitada
+  - BID sempre < market ASK
+  - ASK sempre > market BID
 """
 
 import time
@@ -36,10 +45,11 @@ class MarketMakerBasicStrategy(Strategy):
     2. On each tick, calculate mid price
     3. Check if price moved enough to requote (threshold)
     4. Calculate bid/ask with spread
-    5. Validate risk limits
-    6. Cancel old quotes and submit new ones
-    7. Track fills and update positions
-    8. Stop if loss limits exceeded
+    5. **Validate POST-ONLY** (não cruza book, garante maker fees)
+    6. Validate risk limits
+    7. Cancel old quotes and submit new ones
+    8. Track fills and update positions
+    9. Stop if loss limits exceeded
 
     Risk Management:
     - Max position per market
@@ -47,6 +57,14 @@ class MarketMakerBasicStrategy(Strategy):
     - Max loss per market
     - Spread validation (min/max)
     - Order count limits
+
+    POST-ONLY Protection:
+    - Todas ordens são POST-ONLY (post_only=True)
+    - Valida que BID < market ASK (não cruza)
+    - Valida que ASK > market BID (não cruza)
+    - Ajusta preços automaticamente se necessário
+    - Rejeita quote se impossível ajustar
+    - Garante rebate (maker fee) em vez de pagar taxa (taker fee)
     """
 
     def __init__(
@@ -77,6 +95,9 @@ class MarketMakerBasicStrategy(Strategy):
         # Active quotes: {instrument_id: {"bid": Order, "ask": Order}}
         self._active_quotes: Dict[InstrumentId, Dict[str, LimitOrder]] = {}
 
+        # Market best bid/ask: {instrument_id: {"best_bid": Decimal, "best_ask": Decimal}}
+        self._market_quotes: Dict[InstrumentId, Dict[str, Decimal]] = {}
+
         # Position tracking (USD): {instrument_id: float (signed, positive=long)}
         self._positions_usd: Dict[InstrumentId, float] = defaultdict(float)
 
@@ -88,6 +109,7 @@ class MarketMakerBasicStrategy(Strategy):
         self._total_quotes_sent: int = 0
         self._total_fills: int = 0
         self._total_requotes: int = 0
+        self._total_rejected_crosses: int = 0  # Ordens que cruzariam o book
 
         # Fast logger for JSONL logs
         self._trade_logger = FastTradeLogger(log_dir="logs/nautilus", format="jsonl")
@@ -186,14 +208,22 @@ class MarketMakerBasicStrategy(Strategy):
         This is the main entry point for the strategy logic.
 
         Flow:
-        1. Calculate mid price
-        2. Check if should requote (threshold or interval)
-        3. Cancel old quotes
-        4. Calculate new bid/ask
-        5. Validate risk limits
-        6. Submit new quotes
+        1. Store market best bid/ask (for POST-ONLY validation)
+        2. Calculate mid price
+        3. Check if should requote (threshold or interval)
+        4. Cancel old quotes
+        5. Calculate new bid/ask
+        6. Validate POST-ONLY (não cruza book)
+        7. Validate risk limits
+        8. Submit new quotes
         """
         instrument_id = tick.instrument_id
+
+        # Store market quotes for POST-ONLY validation
+        self._market_quotes[instrument_id] = {
+            "best_bid": tick.bid_price,
+            "best_ask": tick.ask_price,
+        }
 
         # Calculate mid price
         mid = (tick.bid_price + tick.ask_price) / Decimal("2")
@@ -220,6 +250,16 @@ class MarketMakerBasicStrategy(Strategy):
                 f"Invalid spread for {instrument_id}: "
                 f"bid={bid_price}, ask={ask_price}"
             )
+            return
+
+        # ✨ VALIDATE POST-ONLY: Garantir que não cruza o book
+        bid_price, ask_price = self._ensure_post_only(
+            instrument_id, bid_price, ask_price, tick.bid_price, tick.ask_price
+        )
+
+        if bid_price is None or ask_price is None:
+            # Não conseguimos ajustar para POST-ONLY
+            self._total_rejected_crosses += 1
             return
 
         # Validate risk limits
@@ -399,6 +439,112 @@ class MarketMakerBasicStrategy(Strategy):
 
         return min_spread <= spread_pct <= max_spread
 
+    def _ensure_post_only(
+        self,
+        instrument_id: InstrumentId,
+        our_bid: Decimal,
+        our_ask: Decimal,
+        market_bid: Decimal,
+        market_ask: Decimal,
+    ) -> tuple[Optional[Decimal], Optional[Decimal]]:
+        """
+        Garantir que ordens são POST-ONLY (não cruzam o orderbook).
+
+        POST-ONLY significa:
+        - Nosso BID deve ser MENOR que o best ASK do mercado
+        - Nosso ASK deve ser MAIOR que o best BID do mercado
+
+        Se cruzaria o book, ajusta o preço automaticamente.
+
+        Args:
+            instrument_id: Instrument
+            our_bid: Nosso preço de BID
+            our_ask: Nosso preço de ASK
+            market_bid: Best BID do mercado
+            market_ask: Best ASK do mercado
+
+        Returns:
+            Tuple (adjusted_bid, adjusted_ask) ou (None, None) se impossível
+        """
+        adjusted_bid = our_bid
+        adjusted_ask = our_ask
+        adjusted = False
+
+        # Minimum tick size (0.0001 para Polymarket)
+        tick_size = Decimal("0.0001")
+
+        # ===== VALIDATE BID =====
+        # Nosso BID não pode ser >= market ASK (cruzaria o book)
+        if our_bid >= market_ask:
+            # Ajustar BID para 1 tick abaixo do market ASK
+            adjusted_bid = market_ask - tick_size
+            adjusted = True
+
+            self.log.warning(
+                f"POST-ONLY: BID ajustado {our_bid} → {adjusted_bid} "
+                f"(cruzaria market ASK {market_ask})",
+                color=LogColor.YELLOW,
+            )
+
+            # Verificar se ainda é válido (bid > 0.01)
+            if adjusted_bid < Decimal("0.01"):
+                self.log.error(
+                    f"POST-ONLY: Impossível ajustar BID (seria < 0.01)",
+                    color=LogColor.RED,
+                )
+                return (None, None)
+
+        # ===== VALIDATE ASK =====
+        # Nosso ASK não pode ser <= market BID (cruzaria o book)
+        if our_ask <= market_bid:
+            # Ajustar ASK para 1 tick acima do market BID
+            adjusted_ask = market_bid + tick_size
+            adjusted = True
+
+            self.log.warning(
+                f"POST-ONLY: ASK ajustado {our_ask} → {adjusted_ask} "
+                f"(cruzaria market BID {market_bid})",
+                color=LogColor.YELLOW,
+            )
+
+            # Verificar se ainda é válido (ask < 0.99)
+            if adjusted_ask > Decimal("0.99"):
+                self.log.error(
+                    f"POST-ONLY: Impossível ajustar ASK (seria > 0.99)",
+                    color=LogColor.RED,
+                )
+                return (None, None)
+
+        # ===== FINAL VALIDATION =====
+        # Garantir que bid < ask após ajustes
+        if adjusted_bid >= adjusted_ask:
+            self.log.error(
+                f"POST-ONLY: Spread inválido após ajuste "
+                f"(bid {adjusted_bid} >= ask {adjusted_ask})",
+                color=LogColor.RED,
+            )
+            return (None, None)
+
+        # Log se ajustamos
+        if adjusted:
+            self.log.info(
+                f"✓ POST-ONLY ajustado: BID {adjusted_bid} | ASK {adjusted_ask}",
+                color=LogColor.GREEN,
+            )
+
+            # Log to JSONL
+            self._trade_logger.log_event("post_only_adjust", {
+                "instrument": str(instrument_id.symbol),
+                "original_bid": float(our_bid),
+                "original_ask": float(our_ask),
+                "adjusted_bid": float(adjusted_bid),
+                "adjusted_ask": float(adjusted_ask),
+                "market_bid": float(market_bid),
+                "market_ask": float(market_ask),
+            })
+
+        return (adjusted_bid, adjusted_ask)
+
     def _validate_risk_limits(self, instrument_id: InstrumentId) -> bool:
         """
         Validate risk limits before quoting.
@@ -544,6 +690,7 @@ class MarketMakerBasicStrategy(Strategy):
         self.log.info(f"  Total quotes sent:  {self._total_quotes_sent}")
         self.log.info(f"  Total fills:        {self._total_fills}")
         self.log.info(f"  Total requotes:     {self._total_requotes}")
+        self.log.info(f"  POST-ONLY rejects:  {self._total_rejected_crosses}")
 
         if self._positions_usd:
             self.log.info("\nPOSITIONS:")
